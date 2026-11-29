@@ -1041,7 +1041,7 @@ function hook(root        , event        , input     , host       = 'claude')   
     }
     // Exempt only a standalone call to this project's installed runtime. Mentioning an approval in a compound command grants nothing.
     // `workflow start` is exempt so that a new run can make a completed run historical after an upgrade made its capabilities stale.
-    // It never replaces a run, and an active run with stale capabilities still blocks every other command.
+    // It never replaces a run. An active run with stale capabilities still blocks every command that is not a standalone runtime call.
     const invocation = /[;&|\r\n`$<>]/.test(command) ? null : command.match(/^node(?:\.exe)?\s+("[^"\r\n]+"|'[^'\r\n]+'|[^\s"']+)\s+(workflow\s+(?:approve|extend|accept|record|status|check|start)|artifact|check|index|learn)\b/);
     const runtimeAction = invocation && projectPath(root, path.resolve(base, invocation[1] .replace(/^(["'])(.*)\1$/, '$2'))).toLowerCase() === 'harness/.runtime/spec100.cjs' ? invocation[2] .replace(/\s+/g, ' ') : undefined;
     // Approve, extend (more review rounds), and accept (low findings as follow-ups) all record a human decision.
