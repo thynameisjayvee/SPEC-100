@@ -290,7 +290,7 @@ test('the user can extend the review limit after it is used', t => {
   assert.equal(run.extensions.length, 1); assert.equal(run.extensions[0].data.userResponse, decision.userResponse);
   extend(decision, 2); // A completed run cannot be extended.
 });
-test('the user can accept only confirmed low findings at the review limit', t => {
+test('the user can accept only unresolved low findings at the review limit', t => {
   const f = fixture(t); start(f);
   const accept = (data, expected = 0) => f.cli(['workflow', 'accept', '--topic', 'topic', '--file', f.input(data)], expected);
   const decision = { userResponse: 'Accept F2 as a follow-up', reason: 'Cosmetic issue for a later slice' };

@@ -485,7 +485,7 @@ function setup(root        , draft     , dryRun = false, requested         = [],
 
                                                                                                                                                     
                                                          
-// accepted: confirmed low findings of this round that the user accepted as follow-ups at the review limit.
+// accepted: unresolved (confirmed or disputed) low findings of this round that the user accepted as follow-ups at the review limit.
                                                                                                                                                                                                    
                                                                                  
 // extensions: extra review rounds that the user approved after the default limit was used.
@@ -594,7 +594,7 @@ function runChecks(root        , run     )                                      
     add('workflow.verification', current(root, run, run.evidence.verification) && run.evidence.verification .data.passed === true, 'Run verification commands and record successful results for the current changes.');
     const last = run.rounds.at(-1);
     const limit = reviewLimit(run);
-    add('workflow.review', run.rounds.length > 0 && run.rounds.length <= limit && current(root, run, last) && roundClean(last), run.rounds.length >= limit ? 'Review limit reached. Ask the user to approve more rounds (workflow extend) or to accept confirmed low findings as follow-ups (workflow accept); otherwise provide a blocked handoff.' : 'Complete independent code/security review and resolve or unanimously dismiss all findings.');
+    add('workflow.review', run.rounds.length > 0 && run.rounds.length <= limit && current(root, run, last) && roundClean(last), run.rounds.length >= limit ? 'Review limit reached. Ask the user to approve more rounds (workflow extend) or to accept unresolved low findings as follow-ups (workflow accept); otherwise provide a blocked handoff.' : 'Complete independent code/security review and resolve or unanimously dismiss all findings.');
     const uat = run.evidence.uat;
     let validUat = current(root, run, uat);
     if (validUat && uat .data.applicable) validUat = uat .data.screenshots.every((image     ) => {
@@ -644,7 +644,7 @@ function validateReview(data     )       {
 }
 function record(root        , topic        , kind        , data     )      {
   const run = loadRun(root, topic);
-  assert(run.status !== 'blocked', 'Run is blocked at the review limit. Ask the user to approve more rounds (workflow extend) or to accept confirmed low findings (workflow accept). The review count cannot be reset.');
+  assert(run.status !== 'blocked', 'Run is blocked at the review limit. Ask the user to approve more rounds (workflow extend) or to accept unresolved low findings (workflow accept). The review count cannot be reset.');
   assert(data && typeof data === 'object' && !Array.isArray(data), 'Evidence must be a JSON object');
   if (kind === 'capabilities') {
     assert(tool(data.tool) === (run.tool ?? 'claude'), 'Capability evidence must identify the run tool');
@@ -719,12 +719,12 @@ function extend(root        , topic        , data     )      {
   saveRun(root, run);
   return run;
 }
-// Accepts confirmed low findings of the last round as recorded follow-ups. Only at the review limit.
+// Accepts unresolved (confirmed or disputed) low findings of the last round as recorded follow-ups. Only at the review limit.
 function accept(root        , topic        , data     )      {
   const run = loadRun(root, topic);
   assert(run.status !== 'complete', 'A completed run cannot accept findings');
   const decided = approval(data, 'acceptance reason');
-  assert(Array.isArray(data.findings) && data.findings.length > 0, 'Name the confirmed findings to accept');
+  assert(Array.isArray(data.findings) && data.findings.length > 0, 'Name the low findings to accept');
   assert(run.rounds.length >= reviewLimit(run), 'Accept findings only at the review limit; fix them in another round first');
   const last = run.rounds.at(-1) ;
   assert(!last.accepted, 'Findings of this round were already accepted; accept all of them in one call');
