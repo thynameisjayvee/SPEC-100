@@ -1039,7 +1039,9 @@ function hook(root: string, event: string, input: any, host: Tool = 'claude'): a
       if (!runs.length || runs.some(run => !current(root, run, run.evidence.approval))) return decision('ask', 'This action is high risk under SPEC-100. Obtain explicit approval in chat and record it before proceeding.');
     }
     // Exempt only a standalone call to this project's installed runtime. Mentioning an approval in a compound command grants nothing.
-    const invocation = /[;&|\r\n`$<>]/.test(command) ? null : command.match(/^node(?:\.exe)?\s+("[^"\r\n]+"|'[^'\r\n]+'|[^\s"']+)\s+(workflow\s+(?:approve|extend|accept|record|status|check)|artifact|check|index|learn)\b/);
+    // `workflow start` is exempt so that a new run can make a completed run historical after an upgrade made its capabilities stale.
+    // It never replaces a run, and an active run with stale capabilities still blocks every other command.
+    const invocation = /[;&|\r\n`$<>]/.test(command) ? null : command.match(/^node(?:\.exe)?\s+("[^"\r\n]+"|'[^'\r\n]+'|[^\s"']+)\s+(workflow\s+(?:approve|extend|accept|record|status|check|start)|artifact|check|index|learn)\b/);
     const runtimeAction = invocation && projectPath(root, path.resolve(base, invocation[1]!.replace(/^(["'])(.*)\1$/, '$2'))).toLowerCase() === 'harness/.runtime/spec100.cjs' ? invocation[2]!.replace(/\s+/g, ' ') : undefined;
     // Approve, extend (more review rounds), and accept (low findings as follow-ups) all record a human decision.
     if (runtimeAction === 'workflow approve' || runtimeAction === 'workflow extend' || runtimeAction === 'workflow accept') {

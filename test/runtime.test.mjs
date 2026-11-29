@@ -965,6 +965,28 @@ test('every approval command form needs a human decision and only the project ru
   assert.equal(pre('cd . && node harness/.runtime/spec100.cjs workflow approve --topic topic --file a.json', codex, 'codex'), 'deny');
 });
 
+test('workflow start lets a new run retire a completed run whose capabilities an upgrade made stale', t => {
+  const f = fixture(t); start(f); f.write('src/index.js', 'export default true;'); cleanEvidence(f);
+  f.cli(['workflow', 'finish', '--topic', 'topic']);
+  // An upgrade changes canonical instructions, so the capabilities of the completed run become stale.
+  f.write('harness/skills/implement.md', `${f.read('harness/skills/implement.md')}\nUpgraded text.\n`);
+  const pre = command => f.cli(['hook', '--event', 'PreToolUse'], 0, { session_id: 's', tool_name: 'Bash', tool_input: { command } }).hookSpecificOutput?.permissionDecision;
+  const startSecond = 'node harness/.runtime/spec100.cjs workflow start --topic second --tool claude';
+  assert.equal(pre('ls'), 'deny');
+  assert.equal(pre(startSecond), undefined);
+  // Only a standalone call is exempt.
+  assert.equal(pre(`cd . && ${startSecond}`), 'deny');
+  f.cli(['artifact', '--kind', 'plan', '--topic', 'second', '--name', 'second', '--file', f.input('# Second plan', 'md')]);
+  f.cli(['workflow', 'start', '--topic', 'second', '--tool', 'claude']);
+  assert.equal(f.cli(['check'], 1).workflows.find(run => run.topic === 'topic').historical, true);
+  // The new active run still needs its own capabilities evidence.
+  assert.equal(pre('ls'), 'deny');
+  f.cli(['workflow', 'record', '--topic', 'second', '--kind', 'capabilities', '--file', f.input(capabilities())]);
+  assert.equal(pre('ls'), undefined);
+  // Starting a run never replaces an active run.
+  assert.match(f.cli(['workflow', 'start', '--topic', 'second', '--tool', 'claude'], 2).error, /already exists/);
+});
+
 test('protected files resist other path spellings and hook configuration needs approval', t => {
   const f = fixture(t); start(f);
   const pre = input => f.cli(['hook', '--event', 'PreToolUse'], 0, { session_id: 's', ...input }).hookSpecificOutput?.permissionDecision;
