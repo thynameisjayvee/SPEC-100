@@ -987,6 +987,22 @@ test('workflow start lets a new run retire a completed run whose capabilities an
   assert.match(f.cli(['workflow', 'start', '--topic', 'second', '--tool', 'claude'], 2).error, /already exists/);
 });
 
+test('the PowerShell tool passes the same gates as Bash and a sub-expression is not exempt', t => {
+  const f = fixture(t); start(f);
+  assert.match(JSON.parse(f.read('.claude/settings.json')).hooks.PreToolUse.at(-1).matcher, /(?:^|\|)PowerShell(?:\||$)/);
+  const pre = command => f.cli(['hook', '--event', 'PreToolUse'], 0, { session_id: 's', tool_name: 'PowerShell', tool_input: { command } }).hookSpecificOutput?.permissionDecision;
+  assert.equal(pre('Get-ChildItem'), undefined);
+  for (const command of ['Remove-Item -Recurse -Force build', 'git reset --hard']) assert.equal(pre(command), 'ask', command);
+  for (const action of ['approve', 'extend', 'accept']) assert.equal(pre(`node harness/.runtime/spec100.cjs workflow ${action} --topic topic --file a.json`), 'ask', action);
+  f.art('plan', '# Changed plan makes capability evidence stale');
+  assert.equal(pre('Get-ChildItem'), 'deny');
+  assert.equal(pre('node harness/.runtime/spec100.cjs check'), undefined);
+  // PowerShell runs these arguments as commands. The runtime call is then not standalone.
+  for (const command of ['node harness/.runtime/spec100.cjs check (Remove-Item notes.md)', 'node harness/.runtime/spec100.cjs check $(Remove-Item notes.md)',
+    'node harness/.runtime/spec100.cjs check @(Remove-Item notes.md)', 'node harness/.runtime/spec100.cjs workflow status --topic topic {Remove-Item notes.md}'])
+    assert.equal(pre(command), 'deny', command);
+});
+
 test('protected files resist other path spellings and hook configuration needs approval', t => {
   const f = fixture(t); start(f);
   const pre = input => f.cli(['hook', '--event', 'PreToolUse'], 0, { session_id: 's', ...input }).hookSpecificOutput?.permissionDecision;
@@ -1007,7 +1023,8 @@ test('common destructive command forms ask and safe neighbors do not', t => {
   const pre = command => f.cli(['hook', '--event', 'PreToolUse'], 0, { tool_input: { command } }).hookSpecificOutput?.permissionDecision;
   for (const command of ['git reset --hard', 'git push -f origin main', 'git push --force-with-lease', 'git push origin +main', 'git push origin --delete old', 'git push origin :old',
     'git branch -D feature', 'git checkout -- .', 'git checkout .', 'git restore src/index.js', 'git stash drop', 'rm -rf build', 'rm --recursive build', 'rd /s /q build',
-    'rmdir /s build', 'del /q *.js', 'Remove-Item build -r', 'Remove-Item -Recurse -Force build', 'TRUNCATE TABLE users']) assert.equal(pre(command), 'ask', command);
+    'rmdir /s build', 'del /q *.js', 'Remove-Item build -r', 'Remove-Item -Recurse -Force build', 'TRUNCATE TABLE users',
+    'rm build –Recurse', 'Remove-Item build —fo', 'Get-ChildItem build -Recurse | Remove-Item', 'gci build | ri', "[System.IO.Directory]::Delete('build', 1)"]) assert.equal(pre(command), 'ask', command);
   for (const command of ['git push -u origin main', 'git push origin main:main', 'git branch -d merged', 'git checkout -b feature', 'git restore --staged src/index.js',
     'rm notes-of.txt', 'npm run model', 'git status']) assert.equal(pre(command), undefined, command);
 });
@@ -1042,6 +1059,8 @@ test('rm inside the project tmp folder does not ask and other targets still ask'
   // Without the session folder in the layout, only the scratchpad itself is exempt.
   assert.equal(pre(`rm -rf ${scratch}/x`, { session_id: 'other' }), undefined);
   assert.equal(pre(`rm -rf ${tmp}/other-session/y`, { session_id: 'other' }), 'ask');
+  // In PowerShell, rm is Remove-Item. The exemption parses POSIX rm only.
+  assert.equal(pre(`rm -rf ${scratch}/x`, { tool_name: 'PowerShell' }), 'ask');
   // Other hosts do not send scratchpad_dir. Codex denies a risky command instead of asking.
   const codex = fixture(t, false); codex.setup(draft(), ['--tool', 'codex']);
   assert.equal(codex.cli(['hook', '--tool', 'codex', '--event', 'PreToolUse'], 0, { session_id: 's', scratchpad_dir: scratchDir, tool_name: 'Bash', tool_input: { command: `rm -rf ${scratch}/x` } }).hookSpecificOutput?.permissionDecision, 'deny');
