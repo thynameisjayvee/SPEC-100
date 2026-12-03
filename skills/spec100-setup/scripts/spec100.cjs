@@ -3,9 +3,9 @@ const fs                           = require('node:fs');
 const path                             = require('node:path');
 const { createHash, randomUUID }                               = require('node:crypto');
 
-const VERSION = '2.5.0';
+const VERSION = '2.5.1';
 // Older manifests stay readable after a version increase.
-const SUPPORTED_VERSIONS = ['1.0.0', '2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.3.1', '2.4.0', VERSION];
+const SUPPORTED_VERSIONS = ['1.0.0', '2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.3.1', '2.4.0', '2.5.0', VERSION];
 const BEGIN = '<!-- spec100:begin -->';
 const END = '<!-- spec100:end -->';
 const INDEX = 'harness/project-index.md';
@@ -351,7 +351,7 @@ function hookDefinitions(host      , router = false)                        {
   const starts = host === 'claude' ? 'process.env.CLAUDE_PROJECT_DIR,process.cwd()' : 'process.cwd()';
   const script = `(()=>{const p=require('path'),f=require('fs');for(const s of [${starts}]){let d=s;while(d){const r=p.join(d,'harness','.runtime','spec100.cjs');if(f.existsSync(r))return require(r).main(process.argv.slice(1));const n=p.dirname(d);d=n===d?'':n}}process.stderr.write('SPEC-100 runtime not found. Run the setup skill.');process.exitCode=process.argv.includes('PreToolUse')?2:1})()`;
   const command = `node -e "${script}" -- hook --tool ${host} --event `;
-  return Object.fromEntries([...HOOK_EVENTS.map(event => [event, [{ ...(event === 'PreToolUse' || event === 'PostToolUse' ? { matcher: host === 'antigravity' ? '.*' : 'Bash|Write|Edit|MultiEdit|NotebookEdit|apply_patch' } : {}), hooks: [{ type: 'command', command: command + event, timeout: 15 }] }]]),
+  return Object.fromEntries([...HOOK_EVENTS.map(event => [event, [{ ...(event === 'PreToolUse' || event === 'PostToolUse' ? { matcher: host === 'antigravity' ? '.*' : 'Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit|apply_patch' } : {}), hooks: [{ type: 'command', command: command + event, timeout: 15 }] }]]),
     // The router calls a model once for each prompt, so its hook needs a longer limit than the classifier limit.
     ...(router && host === 'claude' ? [['UserPromptSubmit', [{ hooks: [{ type: 'command', command: command + 'UserPromptSubmit', timeout: 45 }] }]]] : [])]);
 }
@@ -884,8 +884,12 @@ function activeRuns(root        , session         , host       = 'claude')      
 // Destructive commands. Hooks cannot parse every shell program; these patterns cover the common forms.
 const RISKY_COMMANDS           = [
   /\brm\s+(?:[^\n]*\s)?(?:-[a-z]*[rf]|--(?:recursive|force)\b)/i,
-  // PowerShell accepts short parameter names (-r, -fo). cmd uses /s and /q.
-  /\b(?:Remove-Item|ri|del|erase|rd|rmdir)\b[^\n]*\s(?:-(?:r|fo)[a-z]*\b|\/[sq]\b)/i,
+  // PowerShell accepts short parameter names (-r, -fo) and an en dash, em dash, or horizontal bar in place of "-".
+  // In PowerShell, rm is an alias of Remove-Item. cmd uses /s and /q.
+  /\b(?:Remove-Item|ri|rm|del|erase|rd|rmdir)\b[^\n]*\s(?:[-–—―](?:r|fo)[a-z]*\b|\/[sq]\b)/i,
+  // PowerShell also deletes many files through a pipeline (Get-ChildItem -Recurse | Remove-Item) or through .NET.
+  /\|\s*(?:Remove-Item|ri|rm|del|erase|rd|rmdir)\b/i,
+  /\[(?:System\.)?IO\.Directory\]::Delete\b/i,
   /\bgit\s+(?:reset\s+--hard|clean\s+-|stash\s+(?:drop|clear)\b|restore\b(?![^\n]*--staged))/i,
   /\bgit\s+push\s+(?:[^\n]*\s)?(?:--force|--delete|-[a-z]*[fd]\b|\+\S|:\S)/i,
   /\bgit\s+checkout\s+(?:[^\n]*\s)?(?:--(?:\s|$)|\.(?:\s|$)|-f\b|--force\b)/i,
@@ -1019,6 +1023,7 @@ function hook(root        , event        , input     , host       = 'claude')   
   if (event === 'PostToolUse') { if (!exists(safe(root, JOURNAL))) refreshIndex(root); return {}; }
   if (event === 'PreToolUse') {
     const args = host === 'antigravity' ? input.toolCall?.args : input.tool_input;
+    // Claude Code sends the Bash and PowerShell command in tool_input.command.
     const command = args?.command ?? args?.CommandLine ?? '';
     // Relative tool paths are relative to the session folder, which can be a subfolder of the project.
     const base = typeof input.cwd === 'string' && path.isAbsolute(input.cwd) ? input.cwd : root;
@@ -1034,7 +1039,8 @@ function hook(root        , event        , input     , host       = 'claude')   
     }
     const targets = files.map(file => projectPath(root, path.resolve(base, file)));
     if (targets.some(relative => PROTECTED_PATH.test(relative))) return decision('deny', 'Use the SPEC-100 runtime; direct changes to learning history, run records, and runtime records are prohibited.');
-    const dangerous = RISKY_COMMANDS.some(pattern => pattern.test(command)) && !(host === 'claude' && tmpRemoval(command, base, input)) || targets.some(relative => HIGH_RISK_PATH.test(relative) || HOOK_CONFIG.test(relative));
+    // The tmp exemption parses POSIX rm only. In PowerShell, rm is Remove-Item and a path can name another provider (HKCU:).
+    const dangerous = RISKY_COMMANDS.some(pattern => pattern.test(command)) && !(host === 'claude' && input.tool_name !== 'PowerShell' && tmpRemoval(command, base, input)) || targets.some(relative => HIGH_RISK_PATH.test(relative) || HOOK_CONFIG.test(relative));
     if (dangerous) {
       const runs = activeRuns(root, session, host);
       if (!runs.length || runs.some(run => !current(root, run, run.evidence.approval))) return decision('ask', 'This action is high risk under SPEC-100. Obtain explicit approval in chat and record it before proceeding.');
@@ -1042,7 +1048,8 @@ function hook(root        , event        , input     , host       = 'claude')   
     // Exempt only a standalone call to this project's installed runtime. Mentioning an approval in a compound command grants nothing.
     // `workflow start` is exempt so that a new run can make a completed run historical after an upgrade made its capabilities stale.
     // It never replaces a run. An active run with stale capabilities still blocks every command that is not a standalone runtime call.
-    const invocation = /[;&|\r\n`$<>]/.test(command) ? null : command.match(/^node(?:\.exe)?\s+("[^"\r\n]+"|'[^'\r\n]+'|[^\s"']+)\s+(workflow\s+(?:approve|extend|accept|record|status|check|start)|artifact|check|index|learn)\b/);
+    // PowerShell runs a command inside an argument through (...), $(...), @(...), and {...}, so these characters also end the exemption.
+    const invocation = /[;&|\r\n`$<>(){}@]/.test(command) ? null : command.match(/^node(?:\.exe)?\s+("[^"\r\n]+"|'[^'\r\n]+'|[^\s"']+)\s+(workflow\s+(?:approve|extend|accept|record|status|check|start)|artifact|check|index|learn)\b/);
     const runtimeAction = invocation && projectPath(root, path.resolve(base, invocation[1] .replace(/^(["'])(.*)\1$/, '$2'))).toLowerCase() === 'harness/.runtime/spec100.cjs' ? invocation[2] .replace(/\s+/g, ' ') : undefined;
     // Approve, extend (more review rounds), and accept (low findings as follow-ups) all record a human decision.
     if (runtimeAction === 'workflow approve' || runtimeAction === 'workflow extend' || runtimeAction === 'workflow accept') {
