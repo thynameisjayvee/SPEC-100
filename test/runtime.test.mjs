@@ -941,7 +941,25 @@ test('setup upgrades a 2.0.0 installation and replaces launchers for another pat
   f.setup();
   const upgraded = JSON.parse(f.read('.claude/settings.json'));
   for (const event of ['SessionStart', 'PreToolUse', 'PostToolUse', 'Stop']) assert.equal(upgraded.hooks[event].length, 1, event);
-  assert.equal(JSON.parse(f.read('harness/.runtime/manifest.json')).version, '2.5.0');
+  assert.equal(JSON.parse(f.read('harness/.runtime/manifest.json')).version, '2.5.1');
+  assert.equal(f.cli(['check']).ok, true);
+});
+
+test('setup upgrades a 2.5.0 installation and adds PowerShell to the Claude hook matcher', t => {
+  const f = fixture(t);
+  const settings = JSON.parse(f.read('.claude/settings.json'));
+  for (const event of ['PreToolUse', 'PostToolUse']) settings.hooks[event] = settings.hooks[event].map(item => ({ ...item, matcher: 'Bash|Write|Edit|MultiEdit|NotebookEdit|apply_patch' }));
+  f.write('.claude/settings.json', JSON.stringify(settings));
+  const manifest = JSON.parse(f.read('harness/.runtime/manifest.json')); manifest.version = '2.5.0';
+  f.write('harness/.runtime/manifest.json', JSON.stringify(manifest));
+  assert.equal(f.cli(['check'], 1).checks.find(c => c.id === 'integration.claude.hooks').ok, false);
+  f.setup();
+  const upgraded = JSON.parse(f.read('.claude/settings.json'));
+  for (const event of ['PreToolUse', 'PostToolUse']) {
+    assert.equal(upgraded.hooks[event].length, 1, event);
+    assert.equal(upgraded.hooks[event][0].matcher, 'Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit|apply_patch', event);
+  }
+  assert.equal(JSON.parse(f.read('harness/.runtime/manifest.json')).version, '2.5.1');
   assert.equal(f.cli(['check']).ok, true);
 });
 
